@@ -44,6 +44,8 @@ class GenerateReportControllerISpec extends IntegrationBaseSpec {
         val response: WSResponse = await(request().post(emptyJson))
         response.status shouldBe OK
         response.json shouldBe CommonTestData.generateReportResponseJson
+        response.header("X-CorrelationId").nonEmpty shouldBe true
+        response.header("X-Content-Type-Options") shouldBe Some("nosniff")
       }
     }
 
@@ -68,6 +70,8 @@ class GenerateReportControllerISpec extends IntegrationBaseSpec {
             response.status shouldBe expectedStatus
             response.json shouldBe Json.arr(expectedBody)
             response.header("Content-Type") shouldBe Some("application/json")
+            response.header("X-CorrelationId").nonEmpty shouldBe true
+            response.header("X-Content-Type-Options") shouldBe Some("nosniff")
           }
         }
 

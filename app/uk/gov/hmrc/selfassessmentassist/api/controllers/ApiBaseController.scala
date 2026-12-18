@@ -17,6 +17,7 @@
 package uk.gov.hmrc.selfassessmentassist.api.controllers
 
 import play.api.mvc.Result
+import uk.gov.hmrc.selfassessmentassist.api.controllers.ResultHeaders.*
 import uk.gov.hmrc.selfassessmentassist.utils.Logging
 
 trait ApiBaseController {
@@ -25,12 +26,7 @@ trait ApiBaseController {
   implicit class Response(result: Result) {
 
     def withApiHeaders(correlationId: String, responseHeaders: (String, String)*): Result = {
-
-      val newHeaders: Seq[(String, String)] = responseHeaders ++ Seq(
-        "X-CorrelationId" -> correlationId,
-        "Content-Type"    -> "application/json"
-      )
-      result.copy(header = result.header.copy(headers = result.header.headers ++ newHeaders))
+      result.withHeaders(responseHeaders*).withHeaders("Content-Type" -> "application/json").withStandardApiHeaders(correlationId)
     }
 
   }

@@ -18,10 +18,9 @@ package uk.gov.hmrc.selfassessmentassist.api.controllers
 
 import play.api.mvc.Result
 import play.api.mvc.Results.InternalServerError
+import uk.gov.hmrc.selfassessmentassist.api.controllers.ResultHeaders.*
 import uk.gov.hmrc.selfassessmentassist.api.models.errors.{ErrorWrapper, InternalError}
 import uk.gov.hmrc.selfassessmentassist.utils.Logging
-
-import scala.collection.Seq
 
 trait BaseController {
   self: Logging =>
@@ -36,12 +35,7 @@ trait BaseController {
   implicit class Response(result: Result) {
 
     def withApiHeaders(correlationId: String, responseHeaders: (String, String)*): Result = {
-
-      val newHeaders: Seq[(String, String)] = responseHeaders ++ Seq(
-        "X-CorrelationId" -> correlationId
-      )
-
-      result.copy(header = result.header.copy(headers = result.header.headers ++ newHeaders))
+      result.withHeaders(responseHeaders*).withStandardApiHeaders(correlationId)
     }
 
   }

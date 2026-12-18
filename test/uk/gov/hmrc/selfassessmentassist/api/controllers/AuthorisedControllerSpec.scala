@@ -35,6 +35,8 @@ import uk.gov.hmrc.selfassessmentassist.api.models.errors.{
 import uk.gov.hmrc.selfassessmentassist.api.connectors.MtdIdLookupConnector
 import uk.gov.hmrc.selfassessmentassist.api.TestData.CommonTestData
 import uk.gov.hmrc.selfassessmentassist.mocks.services.MockEnrolmentsAuthService
+import uk.gov.hmrc.selfassessmentassist.mocks.MockIdGenerator
+import uk.gov.hmrc.selfassessmentassist.utils.{CorrelationId, IdGenerator}
 import uk.gov.hmrc.selfassessmentassist.support.MockAppConfig
 import uk.gov.hmrc.selfassessmentassist.v1.mocks.connectors.MockLookupConnector
 import uk.gov.hmrc.selfassessmentassist.v1.services.EnrolmentsAuthService
@@ -43,10 +45,11 @@ import uk.gov.hmrc.auth.core.AffinityGroup
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.{Await, Future}
 
-class AuthorisedControllerSpec extends ControllerBaseSpec with MockAppConfig {
+class AuthorisedControllerSpec extends ControllerBaseSpec with MockIdGenerator with MockAppConfig {
 
   trait TestWithoutMocks extends MockLookupConnector with MockEnrolmentsAuthService {
 
+    MockIdGenerator.generateCorrelationId.returns(CommonTestData.correlationId).anyNumberOfTimes()
     val hc: HeaderCarrier                                 = HeaderCarrier()
     protected def supportingAgentsfeatureEnabled: Boolean = true
     val authorisedController: TestController              = new TestController()
@@ -54,13 +57,15 @@ class AuthorisedControllerSpec extends ControllerBaseSpec with MockAppConfig {
     class TestController extends AuthorisedController(cc) {
       override val authService: EnrolmentsAuthService    = mockEnrolmentsAuthService
       override val lookupConnector: MtdIdLookupConnector = mockLookupConnector
+      override val idGenerator: IdGenerator              = mockIdGenerator
       override val endpointName: String                  = "test-endpoint"
 
-      def authorisedActionAysncSUT(nino: String): Action[AnyContent] = {
-        authorisedAction(nino)(CommonTestData.correlationId).async {
+      def authorisedActionAysncSUT(nino: String, expectedCorrelationId: String = CommonTestData.correlationId): Action[AnyContent] =
+        authorisedAction(nino).async { request =>
+          request.attrs.get(CorrelationId.Key) shouldBe Some(expectedCorrelationId)
+
           Future.successful(Ok(Json.obj()))
         }
-      }
 
     }
 
@@ -100,6 +105,21 @@ class AuthorisedControllerSpec extends ControllerBaseSpec with MockAppConfig {
         private val resultFuture = authorisedController.authorisedActionAysncSUT(ninoIsCorrect)(fakePostRequest)
         val result: Result       = Await.result(resultFuture, defaultTimeout)
         result.header.status shouldBe OK
+      }
+      "reuse the correlation ID from the request attribute when present" in new Test {
+        val attributeCorrelationId = "request-attribute-correlation-id"
+        val requestWithAttribute   = fakePostRequest.addAttr(CorrelationId.Key, attributeCorrelationId)
+
+        MockLookupConnector.mockMtdIdLookupConnector("1234567890")
+        MockEnrolmentsAuthService.authoriseUser()
+
+        val resultFuture =
+          authorisedController.authorisedActionAysncSUT(ninoIsCorrect, attributeCorrelationId)(requestWithAttribute)
+
+        val result = Await.result(resultFuture, defaultTimeout)
+
+        result.header.status shouldBe OK
+        result.header.headers.get("X-CorrelationId") shouldBe Some(attributeCorrelationId)
       }
     }
 
@@ -205,7 +225,6 @@ class AuthorisedControllerSpec extends ControllerBaseSpec with MockAppConfig {
       "return a 400" in new TestWithoutMocks {
 
         MockEnrolmentsAuthService.authoriseUser()
-        MockLookupConnector.mockMtdIdLookupConnector("1234567890")
         private val resultFuture: Future[Result] = authorisedController.authorisedActionAysncSUT(ninoIsIncorrect)(fakePostRequest)
         val result: Result                       = Await.result(resultFuture, defaultTimeout)
 
