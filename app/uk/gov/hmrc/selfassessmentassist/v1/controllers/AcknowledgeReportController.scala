@@ -23,7 +23,7 @@ import uk.gov.hmrc.selfassessmentassist.api.controllers.{ApiBaseController, Auth
 import uk.gov.hmrc.selfassessmentassist.api.models.errors.*
 import uk.gov.hmrc.selfassessmentassist.config.AppConfig
 import uk.gov.hmrc.selfassessmentassist.utils.ErrorToJsonConverter.convertErrorAsJson
-import uk.gov.hmrc.selfassessmentassist.utils.{CurrentDateTime, IdGenerator, Logging}
+import uk.gov.hmrc.selfassessmentassist.utils.{CorrelationId, CurrentDateTime, IdGenerator, Logging}
 import uk.gov.hmrc.selfassessmentassist.v1.models.request.AcknowledgeReportRawData
 import uk.gov.hmrc.selfassessmentassist.v1.models.request.nrs.{AcknowledgeReportId, AssistReportAcknowledged}
 import uk.gov.hmrc.selfassessmentassist.v1.models.response.rds.RdsAssessmentReport
@@ -41,7 +41,7 @@ class AcknowledgeReportController @Inject() (
     nonRepudiationService: NrsService,
     rdsService: RdsService,
     currentDateTime: CurrentDateTime,
-    idGenerator: IdGenerator,
+    override val idGenerator: IdGenerator,
     ifsService: IfsService
 )(implicit appConfig: AppConfig, ec: ExecutionContext)
     extends AuthorisedController(cc)
@@ -52,12 +52,13 @@ class AcknowledgeReportController @Inject() (
   val endpointName = "acknowledge-report"
 
   def acknowledgeReportForSelfAssessment(nino: String, reportId: String, rdsCorrelationId: String): Action[AnyContent] = {
-    implicit val correlationId: String = idGenerator.generateCorrelationId
-    logger.debug(s"$correlationId::[acknowledgeReportForSelfAssessment]Received request to acknowledge assessment report")
-
     val submissionTimestamp = currentDateTime.getDateTime
 
     authorisedAction(nino).async { implicit request =>
+      implicit val correlationId: String =
+        request.attrs.get(CorrelationId.Key).getOrElse(throw new IllegalStateException("Correlation ID missing from authorised request"))
+
+      logger.debug(s"$correlationId::[acknowledgeReportForSelfAssessment]Received request to acknowledge assessment report")
       val processRequest: EitherT[Future, ErrorWrapper, RdsAssessmentReport] = for {
         parsedRequest   <- EitherT(requestParser.parseRequest(AcknowledgeReportRawData(nino, reportId, rdsCorrelationId)))
         serviceResponse <- EitherT(rdsService.acknowledge(parsedRequest))

@@ -27,10 +27,12 @@ import play.api.routing.Router
 import play.api.test.FakeRequest
 import play.api.test.Helpers.*
 import uk.gov.hmrc.selfassessmentassist.api.models.errors.{InvalidAcceptHeaderError, UnsupportedVersionError}
+import uk.gov.hmrc.selfassessmentassist.mocks.MockIdGenerator
+import uk.gov.hmrc.selfassessmentassist.utils.CorrelationId
 import uk.gov.hmrc.selfassessmentassist.routing.{VersionRoutingMap, VersionRoutingRequestHandler}
 import uk.gov.hmrc.selfassessmentassist.support.{MockAppConfig, UnitSpec}
 
-class VersionRoutingRequestHandlerSpec extends UnitSpec with Inside with MockAppConfig with GuiceOneAppPerSuite {
+class VersionRoutingRequestHandlerSpec extends UnitSpec with Inside with MockAppConfig with MockIdGenerator with GuiceOneAppPerSuite {
   test =>
 
   implicit private val actorSystem: ActorSystem = ActorSystem("test")
@@ -76,8 +78,14 @@ class VersionRoutingRequestHandlerSpec extends UnitSpec with Inside with MockApp
                                                                                          |version-2.enabled = true
                                                                          """.stripMargin))))
 
+    val correlationId: String = "test-correlation-id"
+
+    (() => mockIdGenerator.generateCorrelationId)
+      .stubs()
+      .returns(correlationId)
+
     val requestHandler: VersionRoutingRequestHandler =
-      new VersionRoutingRequestHandler(routingMap, errorHandler, httpConfiguration, mockAppConfig, filters, action)
+      new VersionRoutingRequestHandler(routingMap, errorHandler, httpConfiguration, mockAppConfig, filters, action, mockIdGenerator)
 
     def buildRequest(path: String): RequestHeader =
       acceptHeader
@@ -91,6 +99,14 @@ class VersionRoutingRequestHandlerSpec extends UnitSpec with Inside with MockApp
     implicit val acceptHeader: None.type = None
 
     handleWithDefaultRoutes()
+
+    "attach the generated correlation ID to the request" in new Test {
+      val request = buildRequest("/reports/AA000000B/111190b4-06e3-4fef-a555-6fd0877dc7ca")
+
+      val (requestWithId, _) = requestHandler.handlerForRequest(request)
+
+      requestWithId.attrs.get(CorrelationId.Key) shouldBe Some(correlationId)
+    }
   }
 
   "Routing requests with valid version" should {
@@ -109,6 +125,8 @@ class VersionRoutingRequestHandlerSpec extends UnitSpec with Inside with MockApp
         val result = b.apply(request)
 
         status(result) shouldBe NOT_ACCEPTABLE
+        header("X-CorrelationId", result) shouldBe Some(correlationId)
+        header("X-Content-Type-Options", result) shouldBe Some("nosniff")
         contentAsJson(result) shouldBe InvalidAcceptHeaderError.asJson
       }
     }
@@ -134,6 +152,8 @@ class VersionRoutingRequestHandlerSpec extends UnitSpec with Inside with MockApp
         val result = b.apply(request)
 
         status(result) shouldBe NOT_ACCEPTABLE
+        header("X-CorrelationId", result) shouldBe Some(correlationId)
+        header("X-Content-Type-Options", result) shouldBe Some("nosniff")
         contentAsJson(result) shouldBe InvalidAcceptHeaderError.asJson
       }
     }
@@ -150,6 +170,8 @@ class VersionRoutingRequestHandlerSpec extends UnitSpec with Inside with MockApp
           val result = b.apply(request)
 
           status(result) shouldBe NOT_FOUND
+          header("X-CorrelationId", result) shouldBe Some(correlationId)
+          header("X-Content-Type-Options", result) shouldBe Some("nosniff")
           contentAsJson(result) shouldBe UnsupportedVersionError.asJson
 
         }

@@ -19,10 +19,13 @@ package uk.gov.hmrc.selfassessmentassist.api.controllers
 import play.api.mvc.*
 import uk.gov.hmrc.http.HeaderCarrier
 import uk.gov.hmrc.play.bootstrap.backend.controller.BackendController
+import uk.gov.hmrc.selfassessmentassist.utils.CorrelationId.Key
+import uk.gov.hmrc.selfassessmentassist.api.controllers.ResultHeaders.withStandardApiHeaders
 import uk.gov.hmrc.selfassessmentassist.api.connectors.MtdIdLookupConnector
 import uk.gov.hmrc.selfassessmentassist.api.models.auth.UserDetails
 import uk.gov.hmrc.selfassessmentassist.api.models.domain.NinoChecker
 import uk.gov.hmrc.selfassessmentassist.api.models.errors.*
+import uk.gov.hmrc.selfassessmentassist.utils.IdGenerator
 import uk.gov.hmrc.selfassessmentassist.config.{AppConfig, FeatureSwitch}
 import uk.gov.hmrc.selfassessmentassist.utils.ErrorToJsonConverter.convertErrorAsJson
 import uk.gov.hmrc.selfassessmentassist.utils.Logging
@@ -40,17 +43,16 @@ abstract class AuthorisedController(cc: ControllerComponents)(implicit appConfig
 
   val authService: EnrolmentsAuthService
   val lookupConnector: MtdIdLookupConnector
+  val idGenerator: IdGenerator
 
   val endpointName: String
 
-  lazy private val supportingAgentsAccessControlEnabled: Boolean = FeatureSwitch(appConfig.featureSwitch).supportingAgentsAccessControlEnabled
+  private lazy val supportingAgentsAccessControlEnabled: Boolean = FeatureSwitch(appConfig.featureSwitch).supportingAgentsAccessControlEnabled
 
-  lazy private val endpointAllowsSupportingAgents: Boolean = {
-    supportingAgentsAccessControlEnabled &&
-    appConfig.endpointAllowsSupportingAgents(endpointName)
-  }
+  private lazy val endpointAllowsSupportingAgents: Boolean =
+    supportingAgentsAccessControlEnabled && appConfig.endpointAllowsSupportingAgents(endpointName)
 
-  def authorisedAction(nino: String)(implicit correlationId: String): ActionBuilder[UserRequest, AnyContent] =
+  def authorisedAction(nino: String): ActionBuilder[UserRequest, AnyContent] =
     new ActionBuilder[UserRequest, AnyContent] {
 
       override def parser: BodyParser[AnyContent] = cc.parsers.defaultBodyParser
@@ -58,15 +60,14 @@ abstract class AuthorisedController(cc: ControllerComponents)(implicit appConfig
       override protected def executionContext: ExecutionContext = cc.executionContext
 
       def invokeBlockWithAuthCheck[A](mtdId: String, request: Request[A], block: UserRequest[A] => Future[Result])(implicit
-          headerCarrier: HeaderCarrier): Future[Result] = {
+          headerCarrier: HeaderCarrier,
+          correlationId: String): Future[Result] = {
         val clientID = request.headers.get("X-Client-Id").getOrElse("N/A")
         authService
           .authorised(mtdId, correlationId, endpointAllowsSupportingAgents)
           .flatMap[Result] {
             case Right(userDetails) => block(UserRequest(userDetails.copy(clientID = clientID), request))
-
-            case Left(mtdError) =>
-              errorResponse(mtdError)
+            case Left(mtdError)     => errorResponse(mtdError)
           }
           .map(_.withApiHeaders(correlationId))
       }
@@ -74,10 +75,13 @@ abstract class AuthorisedController(cc: ControllerComponents)(implicit appConfig
       override def invokeBlock[A](request: Request[A], block: UserRequest[A] => Future[Result]): Future[Result] = {
 
         implicit val headerCarrier: HeaderCarrier = hc(request)
+        implicit val correlationId: String        = request.attrs.get(Key).getOrElse(idGenerator.generateCorrelationId)
+
+        val requestWithCorrelationId: Request[A] = request.addAttr(Key, correlationId)
 
         if (NinoChecker.isValid(nino)) {
           lookupConnector.getMtdId(nino).flatMap[Result] {
-            case Right(mtdId) => invokeBlockWithAuthCheck(mtdId, request, block)
+            case Right(mtdId) => invokeBlockWithAuthCheck(mtdId, requestWithCorrelationId, block)
             case Left(mtdError) =>
               val lookupMtdError: MtdError = mtdError.httpStatus match {
                 case FORBIDDEN    => ClientOrAgentNotAuthorisedError
@@ -92,7 +96,8 @@ abstract class AuthorisedController(cc: ControllerComponents)(implicit appConfig
         }
       }
 
-      private def errorResponse[A](mtdError: MtdError): Future[Result] = Future.successful(Status(mtdError.httpStatus)(mtdError.asJson))
+      private def errorResponse[A](mtdError: MtdError)(implicit correlationId: String): Future[Result] =
+        Future.successful(Status(mtdError.httpStatus)(mtdError.asJson).withStandardApiHeaders(correlationId))
 
     }
 

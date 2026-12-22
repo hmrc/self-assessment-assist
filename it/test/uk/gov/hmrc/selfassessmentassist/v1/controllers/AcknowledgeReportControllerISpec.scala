@@ -44,6 +44,8 @@ class AcknowledgeReportControllerISpec extends IntegrationBaseSpec {
 
         val response: WSResponse = await(request().post(emptyJson))
         response.status shouldBe NO_CONTENT
+        response.header("X-CorrelationId").nonEmpty shouldBe true
+        response.header("X-Content-Type-Options") shouldBe Some("nosniff")
       }
     }
 
@@ -63,6 +65,8 @@ class AcknowledgeReportControllerISpec extends IntegrationBaseSpec {
             response.status shouldBe expectedStatus
             response.json shouldBe Json.arr(expectedBody)
             response.header("Content-Type") shouldBe Some("application/json")
+            response.header("X-CorrelationId").nonEmpty shouldBe true
+            response.header("X-Content-Type-Options") shouldBe Some("nosniff")
           }
         }
 

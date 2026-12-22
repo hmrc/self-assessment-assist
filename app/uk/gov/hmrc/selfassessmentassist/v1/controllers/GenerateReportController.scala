@@ -43,7 +43,7 @@ import uk.gov.hmrc.selfassessmentassist.api.models.errors.{
 import uk.gov.hmrc.selfassessmentassist.api.models.outcomes.ResponseWrapper
 import uk.gov.hmrc.selfassessmentassist.config.AppConfig
 import uk.gov.hmrc.selfassessmentassist.utils.ErrorToJsonConverter.convertErrorAsJson
-import uk.gov.hmrc.selfassessmentassist.utils.{CurrentDateTime, IdGenerator, Logging}
+import uk.gov.hmrc.selfassessmentassist.utils.{CurrentDateTime, IdGenerator, Logging, CorrelationId}
 import uk.gov.hmrc.selfassessmentassist.v1.models.domain.*
 import uk.gov.hmrc.selfassessmentassist.v1.models.request.GenerateReportRawData
 import uk.gov.hmrc.selfassessmentassist.v1.models.request.cip.FraudRiskRequest
@@ -64,7 +64,7 @@ class GenerateReportController @Inject() (
     rdsService: RdsService,
     ifService: IfsService,
     currentDateTime: CurrentDateTime,
-    idGenerator: IdGenerator
+    override val idGenerator: IdGenerator
 )(implicit config: AppConfig, ec: ExecutionContext)
     extends AuthorisedController(cc)
     with ApiBaseController
@@ -75,10 +75,11 @@ class GenerateReportController @Inject() (
 
   def generateReportInternal(nino: String, taxYear: String, calculationId: String): Action[AnyContent] = {
 
-    implicit val correlationId: String = idGenerator.generateCorrelationId
-    logger.info(s"$correlationId::[generateReportInternal] Received request to generate an assessment report")
-
     authorisedAction(nino).async { implicit request =>
+      implicit val correlationId: String =
+        request.attrs.get(CorrelationId.Key).getOrElse(throw new IllegalStateException("Correlation ID missing from authorised request"))
+
+      logger.info(s"$correlationId::[generateReportInternal] Received request to generate an assessment report")
       val customerType        = request.userDetails.toCustomerType
       val agentType           = request.userDetails.agentReferenceNumber
       val submissionTimestamp = currentDateTime.getDateTime
